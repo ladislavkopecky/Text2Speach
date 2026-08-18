@@ -431,7 +431,7 @@ class RootUI(BoxLayout):
                     0,
                 )
             except Exception as e:
-                Clock.schedule_once(lambda dt: self._set_status("Chyba: " + str(e)), 0)
+                Clock.schedule_once(lambda dt, error=e: self._set_status("Chyba: " + str(error)), 0)
             finally:
                 Clock.schedule_once(lambda dt: self._stop_processing_indicator(), 0)
                 self._running = False
@@ -465,7 +465,7 @@ class RootUI(BoxLayout):
 
                 Clock.schedule_once(lambda dt: self._set_status(f"Uloženo: {output_path}"), 0)
             except Exception as e:
-                Clock.schedule_once(lambda dt: self._set_status("Chyba: " + str(e)), 0)
+                Clock.schedule_once(lambda dt, error=e: self._set_status("Chyba: " + str(error)), 0)
             finally:
                 Clock.schedule_once(lambda dt: self._stop_processing_indicator(), 0)
                 self._running = False
