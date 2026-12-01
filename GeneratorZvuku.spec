@@ -17,14 +17,14 @@ except ImportError:
 # Kivy ma vlastni PyInstaller hooky; collect_all("kivy") muze na Python 3.12 selhat
 # kvuli nekorektnimu "kivy.garden" path. Proto Kivy nechame na vestavenych hoocich.
 kivy_datas, kivy_binaries, kivy_hiddens = [], [], []
-edgetss_datas, edgetss_binaries, edgetss_hiddens = collect_all("edge_tts")
+edgetts_datas, edgetts_binaries, edgetts_hiddens = collect_all("edge_tts")
 
 # ffmpeg binarni soubor z imageio_ffmpeg
 imageio_datas = collect_data_files("imageio_ffmpeg")
 
-all_datas    = kivy_datas    + edgetss_datas    + imageio_datas
-all_binaries = kivy_binaries + edgetss_binaries
-all_hiddens  = kivy_hiddens  + edgetss_hiddens  + [
+all_datas    = kivy_datas    + edgetts_datas    + imageio_datas
+all_binaries = kivy_binaries + edgetts_binaries
+all_hiddens  = kivy_hiddens  + edgetts_hiddens  + [
     "kivy.core.audio",
     "kivy.core.audio.audio_sdl2",
     "kivy.core.window",
@@ -63,7 +63,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,               # UPX komprese SDL2/GLEW DLL zpusobuje pady Kivy aplikaci
     console=False,           # bez konzoloveho okna
     icon=None,               # sem lze dat .ico soubor
 )
@@ -75,7 +75,7 @@ coll = COLLECT(
     a.datas,
     *[Tree(p) for p in kivy_dep_bins],
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name="GeneratorZvuku",
 )

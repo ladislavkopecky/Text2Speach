@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# PyInstaller / Inno Setup vystupy
+build/
+dist/
+installer_output/
+GeneratorZvukuSetup.exe
+
+# Podpisovy skript s Azure identifikatory - nikdy necommitovat
+sign-zat-software.ps1

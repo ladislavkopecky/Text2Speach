@@ -23,7 +23,7 @@ SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64os
 ArchitecturesAllowed=x64compatible
 WizardStyle=modern
-; Barva pozadi pruvodce (fialova)
+; Zvetseni okna pruvodce o 20 %
 WizardSizePercent=120
 
 [Languages]
@@ -39,7 +39,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
-Name: "{group}\Odinstalovet {#AppName}"; Filename: "{uninstallexe}"
+Name: "{group}\Odinstalovat {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: startmenuicon
 
@@ -47,7 +47,9 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: start
 Filename: "{app}\{#AppExeName}"; Description: "Spustit {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}"
+; Jen soubory, ktere aplikace vytvori za behu; samotne instalovane soubory
+; odstrani odinstalator sam. Mazani celeho {app} je rizikove pri instalaci do sdilene slozky.
+Type: filesandordirs; Name: "{app}\__pycache__"
 
 [Code]
 // Zobrazi hlasku po uspesne instalaci

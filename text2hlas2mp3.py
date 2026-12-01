@@ -1,5 +1,6 @@
 import os
 import asyncio
+import shutil
 import tempfile
 import subprocess
 import sys
@@ -60,8 +61,9 @@ STYLE_PITCH_FACTOR = 0.90
 # Mensi cislo = mensi prostor, vetsi cislo = vetsi prostor.
 STYLE_ECHO_MS = 100
 
-# STYLE_ECHO_GAIN_DB: sila echa v decibelech.
-# Kladne cislo echo zesili, zaporne cislo echo ztlumi.
+# STYLE_ECHO_GAIN_DB: utlum echa (0 az 20).
+# Prevadi se na decay = 1 - hodnota/20, takze 0 = nejsilnejsi echo,
+# 20 a vice = echo prakticky vypnute.
 STYLE_ECHO_GAIN_DB = 12
 
 # STYLE_OUTPUT_GAIN_DB: celkove zesileni nebo utlumení finalniho souboru.
@@ -80,15 +82,10 @@ def normalize_tag(tag: str) -> str:
 
 def resolve_style_name(raw_tag: str) -> str:
     tag = normalize_tag(raw_tag)
-    aliases = {
-        'normalni': 'normalni',
-        'hluboky': 'hluboky',
-        'otazka': 'otazka',
-        'krik': 'krik',
-        'septani': 'septani',
-        'povzdych': 'povzdych',
-    }
-    return aliases.get(tag, 'normalni')
+    if tag in STYLE_PRESETS:
+        return tag
+    print(f"Varovani: neznama znacka [{raw_tag}], pouzivam styl 'normalni'.")
+    return 'normalni'
 
 
 def split_text_by_style_tags(text: str) -> list[tuple[str, str]]:
@@ -116,6 +113,8 @@ def split_text_by_style_tags(text: str) -> list[tuple[str, str]]:
     if last_end < len(text):
         plain = text[last_end:].strip()
         if plain:
+            if re.search(r'\[/?[^\]]+\]', plain):
+                print("Varovani: text obsahuje neuzavrenou znacku, bude prectena doslova.")
             parts.append(('normalni', plain))
 
     if not parts:
@@ -255,26 +254,36 @@ def stylize_dark_voice(input_mp3: str, output_mp3: str) -> None:
         text=True,
     )
 
-# Načti vstupní text ze souboru z příkazové řádky.
-# Když žádný argument nedostaneš, použije se výchozí soubor pohadka.txt vedle skriptu.
-if len(sys.argv) > 1:
-    file_path = sys.argv[1]
-else:
-    file_path = os.path.join(os.path.dirname(__file__), 'pohadka.txt')
-
-
 def build_output_path(input_path: str) -> str:
     # MP3 se uklada vedle skriptu a bere jmeno podle zdrojoveho textu.
     source_name = os.path.splitext(os.path.basename(input_path))[0]
-    return os.path.join(os.path.dirname(__file__), f'{source_name}.mp3')
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), f'{source_name}.mp3')
 
-if os.path.exists(file_path):
-    with open(file_path, 'r', encoding='utf-8') as file:
-        text = file.read()
+
+def read_text_file(file_path: str) -> str:
+    # utf-8-sig musi byt prvni, jinak by BOM zustal v textu.
+    for encoding in ('utf-8-sig', 'cp1250', 'latin-1'):
+        try:
+            with open(file_path, 'r', encoding=encoding) as file:
+                return file.read()
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f'Soubor {file_path} nelze nacist v podporovanem kodovani.')
+
+
+def main(argv: list[str]) -> int:
+    # Načti vstupní text ze souboru z příkazové řádky.
+    # Když žádný argument nedostaneš, použije se výchozí soubor pohadka1.txt vedle skriptu.
+    if len(argv) > 1:
+        file_path = argv[1]
+    else:
+        file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pohadka1.txt')
+
+    if not os.path.exists(file_path):
+        print(f"File not found: {file_path}")
+        return 1
 
     output_mp3 = build_output_path(file_path)
-    temp_mp3 = os.path.join(tempfile.gettempdir(), f'{os.path.splitext(os.path.basename(file_path))[0]}_raw.mp3')
-    styled_mp3 = os.path.join(tempfile.gettempdir(), f'{os.path.splitext(os.path.basename(file_path))[0]}_dark.mp3')
 
     # Hlavni tok:
     # 1. z textoveho souboru vygeneruj MP3 pres edge-tts,
@@ -282,34 +291,46 @@ if os.path.exists(file_path):
     # 3. vysledek uloz vedle skriptu pod nazvem odvozenym ze vstupu,
     # 4. otevri vystup v systemovem prehravaci.
     print("Converting text to speech...")
+    print(
+        'Pouzij znacky [normalni], [hluboky], [otazka], [krik], [septani], [povzdych] '
+        'pro rizeni intonace v textu.'
+    )
 
     try:
-        tag_help = (
-            'Pouzij znacky [normalni], [hluboky], [otazka], [krik], [septani], [povzdych] '
-            'pro rizeni intonace v textu.'
-        )
-        print(tag_help)
-        asyncio.run(save_tagged_edge_tts_audio(text, temp_mp3, tempfile.gettempdir()))
+        text = read_text_file(file_path)
 
-        final_output = temp_mp3
-        if USE_LOCAL_STYLIZATION:
-            try:
-                stylize_dark_voice(temp_mp3, styled_mp3)
-                final_output = styled_mp3
-            except Exception as style_exc:
-                print(f"Stylization failed, using base MP3: {style_exc}")
+        # Vsechny docasne soubory (segmenty, raw, dark) zijou jen po dobu behu.
+        with tempfile.TemporaryDirectory(prefix='text2hlas_') as work_dir:
+            temp_mp3 = os.path.join(work_dir, 'raw.mp3')
+            styled_mp3 = os.path.join(work_dir, 'dark.mp3')
 
-        if os.path.exists(output_mp3):
-            os.remove(output_mp3)
+            asyncio.run(save_tagged_edge_tts_audio(text, temp_mp3, work_dir))
 
-        os.replace(final_output, output_mp3)
+            final_output = temp_mp3
+            if USE_LOCAL_STYLIZATION:
+                try:
+                    stylize_dark_voice(temp_mp3, styled_mp3)
+                    final_output = styled_mp3
+                except Exception as style_exc:
+                    print(f"Stylization failed, using base MP3: {style_exc}")
+
+            if os.path.exists(output_mp3):
+                os.remove(output_mp3)
+            # shutil.move funguje i pres ruzne disky (TEMP vs. slozka skriptu).
+            shutil.move(final_output, output_mp3)
+
         os.startfile(output_mp3)
         print(f"Created Czech audio file: {output_mp3}")
         print("Playing audio in the system default player.")
+        return 0
     except ImportError:
         print("Required package is missing.")
-        print("Install with: python -m pip install edge-tts imageio-ffmpeg")
+        print("Install with: python -m pip install -r requirements.txt")
+        return 1
     except Exception as exc:
-        print(f"Fallback speech failed: {exc}")
-else:
-    print(f"File not found: {file_path}")
+        print(f"Speech generation failed: {exc}")
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv))

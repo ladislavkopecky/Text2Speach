@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.audio import SoundLoader
+from kivy.core.clipboard import Clipboard
 from kivy.lang import Builder
 from kivy.properties import StringProperty, NumericProperty, BooleanProperty
 from kivy.uix.boxlayout import BoxLayout
@@ -274,12 +275,27 @@ KV = """
             text: root.playback_time
             color: C("#9b8ab8")
 
-    Label:
-        text: root.status
+    BoxLayout:
         size_hint_y: None
-        height: 24
-        color: C("#7c6899")
-        italic: True
+        height: 32
+        spacing: 8
+        Label:
+            id: status_label
+            text: root.status
+            text_size: self.size
+            shorten: True
+            shorten_from: "right"
+            halign: "left"
+            valign: "middle"
+            color: C("#7c6899")
+            italic: True
+        MoonButton:
+            id: copy_status_button
+            size_hint_x: None
+            width: 140
+            text: "Kopírovat stav"
+            disabled: not root.status
+            on_release: root.copy_status()
 """
 
 @dataclass
@@ -316,7 +332,6 @@ class RootUI(BoxLayout):
         self._debounce_ev = None
         self._worker_lock = threading.Lock()
         self._running = False
-        self._play_proc = None
         self._sound = None
         self._playback_ev = None
         self._playback_duration = 0.0
@@ -375,14 +390,22 @@ class RootUI(BoxLayout):
         else:
             self.request_preview()
 
+    def _try_start_worker(self, target, *args):
+        # Atomicky zkontroluje a nastavi _running, aby zivy nahled nespustil
+        # dve vlakna najednou.
+        with self._worker_lock:
+            if self._running:
+                return False
+            self._running = True
+        threading.Thread(target=target, args=args, daemon=True).start()
+        return True
+
     def request_preview(self):
-        if self._running:
-            return
         text = self.preview_text.strip()
         if not text:
             self.status = "Text je prázdný"
             return
-        threading.Thread(target=self._render_and_play, args=(text,), daemon=True).start()
+        self._try_start_worker(self._render_and_play, text)
 
     def request_load_text(self):
         file_path = self._choose_input_text_file()
@@ -411,29 +434,29 @@ class RootUI(BoxLayout):
             self.status = "Uložení zrušeno"
             return
 
-        threading.Thread(target=self._render_and_save, args=(text, output_path), daemon=True).start()
+        if not self._try_start_worker(self._render_and_save, text, output_path):
+            self.status = "Počkejte na dokončení aktuální úlohy"
 
     def _render_and_play(self, text):
-        with self._worker_lock:
-            self._running = True
-            started_at = time.perf_counter()
-            try:
-                Clock.schedule_once(lambda dt: self._start_processing_indicator("Generuji náhled"), 0)
-                raw_mp3 = os.path.join(tempfile.gettempdir(), "kivy_voice_raw.mp3")
-                dark_wav = os.path.join(tempfile.gettempdir(), "kivy_voice_dark.wav")
+        started_at = time.perf_counter()
+        try:
+            Clock.schedule_once(lambda dt: self._start_processing_indicator("Generuji náhled"), 0)
+            raw_mp3 = os.path.join(tempfile.gettempdir(), "kivy_voice_raw.mp3")
+            dark_wav = os.path.join(tempfile.gettempdir(), "kivy_voice_dark.wav")
 
-                asyncio.run(self._edge_tts(text, raw_mp3))
-                self._stylize(raw_mp3, dark_wav)
+            asyncio.run(self._edge_tts(text, raw_mp3))
+            self._stylize(raw_mp3, dark_wav)
 
-                elapsed = time.perf_counter() - started_at
-                Clock.schedule_once(
-                    lambda dt: self._play_preview_in_app(dark_wav, elapsed),
-                    0,
-                )
-            except Exception as e:
-                Clock.schedule_once(lambda dt, error=e: self._set_status("Chyba: " + str(error)), 0)
-            finally:
-                Clock.schedule_once(lambda dt: self._stop_processing_indicator(), 0)
+            elapsed = time.perf_counter() - started_at
+            Clock.schedule_once(
+                lambda dt: self._play_preview_in_app(dark_wav, elapsed),
+                0,
+            )
+        except Exception as e:
+            Clock.schedule_once(lambda dt, error=e: self._set_status("Chyba: " + str(error)), 0)
+        finally:
+            Clock.schedule_once(lambda dt: self._stop_processing_indicator(), 0)
+            with self._worker_lock:
                 self._running = False
 
     def _play_preview_in_app(self, audio_path, elapsed):
@@ -454,20 +477,19 @@ class RootUI(BoxLayout):
         self._set_status(f"Přehrávám náhled (zpracováno za {elapsed:.2f} s)")
 
     def _render_and_save(self, text, output_path):
-        with self._worker_lock:
-            self._running = True
-            try:
-                Clock.schedule_once(lambda dt: self._start_processing_indicator("Generuji a ukládám MP3"), 0)
-                raw_mp3 = os.path.join(tempfile.gettempdir(), "kivy_voice_raw.mp3")
+        try:
+            Clock.schedule_once(lambda dt: self._start_processing_indicator("Generuji a ukládám MP3"), 0)
+            raw_mp3 = os.path.join(tempfile.gettempdir(), "kivy_voice_raw.mp3")
 
-                asyncio.run(self._edge_tts(text, raw_mp3))
-                self._stylize(raw_mp3, output_path)
+            asyncio.run(self._edge_tts(text, raw_mp3))
+            self._stylize(raw_mp3, output_path)
 
-                Clock.schedule_once(lambda dt: self._set_status(f"Uloženo: {output_path}"), 0)
-            except Exception as e:
-                Clock.schedule_once(lambda dt, error=e: self._set_status("Chyba: " + str(error)), 0)
-            finally:
-                Clock.schedule_once(lambda dt: self._stop_processing_indicator(), 0)
+            Clock.schedule_once(lambda dt: self._set_status(f"Uloženo: {output_path}"), 0)
+        except Exception as e:
+            Clock.schedule_once(lambda dt, error=e: self._set_status("Chyba: " + str(error)), 0)
+        finally:
+            Clock.schedule_once(lambda dt: self._stop_processing_indicator(), 0)
+            with self._worker_lock:
                 self._running = False
 
     def _choose_output_path(self):
@@ -500,7 +522,8 @@ class RootUI(BoxLayout):
             root.destroy()
 
     def _read_text_file(self, file_path):
-        for encoding in ("utf-8", "utf-8-sig", "cp1250", "latin-1"):
+        # utf-8-sig musi byt pred utf-8, jinak by BOM zustal v textu a sel do TTS.
+        for encoding in ("utf-8-sig", "cp1250", "latin-1"):
             try:
                 with open(file_path, "r", encoding=encoding) as f:
                     return f.read()
@@ -551,9 +574,6 @@ class RootUI(BoxLayout):
         if self._sound:
             self._sound.stop()
             self._sound = None
-        if self._play_proc and self._play_proc.poll() is None:
-            self._play_proc.terminate()
-        self._play_proc = None
         if update_status:
             self.status = "Zastaveno"
 
@@ -700,20 +720,33 @@ class RootUI(BoxLayout):
             self.status = f"Chyba načítání: {e}"
             return
         mapping = {
-            "pitch_hz": "set_pitch",
-            "rate_pct": "set_rate",
-            "volume_pct": "set_volume",
-            "dark_pitch_factor": "set_dark_pitch",
-            "echo_ms": "set_echo_ms",
-            "output_gain_db": "set_output_gain",
+            "pitch_hz": (self.set_pitch, -100, 20),
+            "rate_pct": (self.set_rate, -50, 30),
+            "volume_pct": (self.set_volume, -60, 20),
+            "dark_pitch_factor": (self.set_dark_pitch, 0.70, 1.05),
+            "echo_ms": (self.set_echo_ms, 0, 300),
+            "output_gain_db": (self.set_output_gain, -12, 6),
         }
-        for key, method in mapping.items():
-            if key in data:
-                getattr(self, method)(data[key])
-        self.status = f"Nastavení načteno: {path}"
+        skipped = []
+        for key, (setter, lo, hi) in mapping.items():
+            if key not in data:
+                continue
+            value = data[key]
+            # Odmitne neciselne hodnoty (retezce, null, bool) a orizne rozsah na meze slideru.
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                skipped.append(key)
+                continue
+            setter(min(hi, max(lo, value)))
+        if skipped:
+            self.status = f"Nastavení načteno, přeskočeno (neplatné): {', '.join(skipped)}"
+        else:
+            self.status = f"Nastavení načteno: {path}"
 
     def _set_status(self, msg):
         self.status = msg
+
+    def copy_status(self):
+        Clipboard.copy(self.status)
 
 
 class TunerApp(App):
@@ -729,7 +762,14 @@ class TunerApp(App):
     def _apply_dark_titlebar(self):
         try:
             import ctypes
-            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            from kivy.core.window import Window
+            # HWND bereme primo z Kivy okna, GetForegroundWindow by mohl chytit cizi okno.
+            try:
+                hwnd = Window.get_window_info().window
+            except Exception:
+                hwnd = ctypes.windll.user32.GetForegroundWindow()
+            if not hwnd:
+                return
             # tmavý režim titulku (Windows 10+)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, 20,

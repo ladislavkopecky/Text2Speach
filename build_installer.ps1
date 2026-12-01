@@ -18,6 +18,8 @@ function Run-Step {
     )
 
     Write-Host $Title
+    # $LASTEXITCODE odrazi jen posledni nativni prikaz v bloku, proto kazdy
+    # krok obsahuje prave jeden prikaz.
     & $Action
     if ($LASTEXITCODE -ne 0) {
         throw $ErrorMessage
@@ -25,30 +27,38 @@ function Run-Step {
 }
 
 try {
-    # Kontrola Pythonu
-    $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $pythonCmd) {
-        throw "[CHYBA] Python neni nalezen v PATH. Nainstalujte Python z https://www.python.org a spuste skript znovu."
+    # Preferuj .venv vedle skriptu, jinak python z PATH.
+    $venvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+    if (Test-Path $venvPython) {
+        $pythonExe = $venvPython
+    }
+    else {
+        $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+        if (-not $pythonCmd) {
+            throw "[CHYBA] Python neni nalezen v PATH. Nainstalujte Python z https://www.python.org a spuste skript znovu."
+        }
+        $pythonExe = $pythonCmd.Source
     }
 
-    $pythonExe = $pythonCmd.Source
+    Set-Location $PSScriptRoot
 
     $pythonVersion = (& $pythonExe --version) 2>&1
-    Write-Host "Nalezen: $pythonVersion"
+    Write-Host "Nalezen: $pythonVersion ($pythonExe)"
     Write-Host ""
 
-    Run-Step -Title "[1/4] Instalace PyInstaller a Kivy zavislosti..." -Action {
-        # Zajisti, ze pip je dostupny pro nalezeny Python interpreter.
-        & $pythonExe -m ensurepip --upgrade | Out-Null
+    Run-Step -Title "[1/5] Aktualizace pip..." -Action {
         & $pythonExe -m pip install --upgrade pip --quiet
-        & $pythonExe -m pip install pyinstaller kivy_deps.sdl2 kivy_deps.glew --quiet
-    } -ErrorMessage "[CHYBA] Instalace build zavislosti selhala."
+    } -ErrorMessage "[CHYBA] Aktualizace pip selhala."
 
-    Run-Step -Title "[2/4] Instalace runtime zavislosti aplikace..." -Action {
-        & $pythonExe -m pip install kivy edge_tts imageio_ffmpeg --quiet
+    Run-Step -Title "[2/5] Instalace PyInstaller..." -Action {
+        & $pythonExe -m pip install pyinstaller --quiet
+    } -ErrorMessage "[CHYBA] Instalace PyInstaller selhala."
+
+    Run-Step -Title "[3/5] Instalace runtime zavislosti aplikace..." -Action {
+        & $pythonExe -m pip install -r requirements.txt --quiet
     } -ErrorMessage "[CHYBA] Instalace runtime zavislosti selhala."
 
-    Run-Step -Title "[3/4] Sestavuji aplikaci (muze trvat nekolik minut)..." -Action {
+    Run-Step -Title "[4/5] Sestavuji aplikaci (muze trvat nekolik minut)..." -Action {
         & $pythonExe -m PyInstaller GeneratorZvuku.spec --noconfirm --clean
     } -ErrorMessage "[CHYBA] PyInstaller selhal."
 
@@ -56,7 +66,7 @@ try {
         throw "[CHYBA] Soubor dist\GeneratorZvuku\GeneratorZvuku.exe nebyl vytvoren."
     }
 
-    Write-Host "[4/4] Hledam Inno Setup pro vytvoreni Setup.exe..."
+    Write-Host "[5/5] Hledam Inno Setup pro vytvoreni Setup.exe..."
     $isccCandidates = @(
         (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
         "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
